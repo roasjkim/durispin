@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>충남대학교 교육학과 교수님 뽑기 룰렛</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: sans-serif; background: #f9f9f9; display: flex; justify-content: center; padding: 2rem 1rem; }
+    #app { display: flex; flex-direction: column; align-items: center; gap: 1.5rem; width: 100%; max-width: 460px; }
+    h1 { font-size: 20px; font-weight: 500; color: #222; }
+    #wheel-wrap { position: relative; width: 360px; height: 400px; }
+    #spin-btn { padding: .6rem 2.5rem; font-size: 16px; font-weight: 500; cursor: pointer; border-radius: 12px; border: 1px solid #ccc; background: #fff; color: #222; transition: background .15s, transform .1s; }
+    #spin-btn:hover { background: #f0f0f0; }
+    #spin-btn:active { transform: scale(.97); }
+    #spin-btn:disabled { opacity: .4; cursor: not-allowed; }
+    #names-section { width: 100%; }
+    #names-section h3 { font-size: 14px; font-weight: 500; color: #888; margin-bottom: .5rem; }
+    #names-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+    .name-chip { font-size: 12px; padding: 3px 10px; border-radius: 20px; border: 1px solid #e0e0e0; color: #666; background: #f5f5f5; }
+    .name-chip.winner { border-color: #90caf9; color: #1565c0; background: #e3f2fd; font-weight: 500; }
+    #credit { width: 100%; text-align: center; font-size: 12px; color: #aaa; margin-top: 1.5rem; }
+
+    /* 팝업 */
+    #overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 100; align-items: center; justify-content: center; }
+    #overlay.show { display: flex; }
+    #popup { background: #fff; border-radius: 16px; border: 1px solid #ddd; padding: 2.5rem 3rem; text-align: center; max-width: 320px; width: 90%; animation: popIn .4s cubic-bezier(.175,.885,.32,1.275); box-shadow: 0 8px 40px rgba(0,0,0,.25); }
+    @keyframes popIn { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    #popup-emoji { font-size: 52px; margin-bottom: .75rem; }
+    #popup-label { font-size: 13px; color: #888; margin-bottom: .25rem; }
+    #popup-name { font-size: 36px; font-weight: 500; color: #111; margin-bottom: 1.5rem; }
+    #popup-close { padding: .5rem 2rem; font-size: 14px; font-weight: 500; cursor: pointer; border-radius: 8px; border: 1px solid #bbb; background: #f5f5f5; color: #111; }
+    #popup-close:hover { background: #e8e8e8; }
+
+    /* 별 파티클 */
+    .star { position: fixed; pointer-events: none; font-size: 20px; z-index: 99; animation: fall 1.2s ease-in forwards; }
+    @keyframes fall { 0% { opacity: 1; transform: translateY(0) rotate(0deg) scale(1); } 100% { opacity: 0; transform: translateY(200px) rotate(360deg) scale(.3); } }
+  </style>
+</head>
+<body>
+<div id="app">
+  <h1>🎓 충남대학교 교육학과 교수님 뽑기 룰렛</h1>
+  <div id="wheel-wrap">
+    <canvas id="wheel" width="360" height="400"></canvas>
+  </div>
+  <button id="spin-btn">🎰 스핀!</button>
+  <div id="names-section">
+    <h3>참여 교수님 (13명)</h3>
+    <div id="names-grid"></div>
+  </div>
+  <div id="credit">made by SujinKim</div>
+</div>
+
+<div id="overlay">
+  <div id="popup">
+    <div id="popup-emoji">🎉</div>
+    <div id="popup-label">주인공은...</div>
+    <div id="popup-name"></div>
+    <button id="popup-close">확인</button>
+  </div>
+</div>
+
+<script>
+const professors = [
+  { name: "김경언", field: "교육과정" },
+  { name: "김정겸", field: "교육공학" },
+  { name: "문찬주", field: "교육행정" },
+  { name: "박수정", field: "교육행정학" },
+  { name: "박용한", field: "교육심리학" },
+  { name: "박환보", field: "교육사회학" },
+  { name: "반재천", field: "교육측정" },
+  { name: "손은령", field: "교육상담" },
+  { name: "이은정", field: "평생교육" },
+  { name: "장지원", field: "교육철학" },
+  { name: "정혜원", field: "교육평가" },
+  { name: "최광만", field: "교육사" },
+  { name: "허창수", field: "교육과정" }
+];
+
+const COLORS = [
+  "#7F77DD","#1D9E75","#D85A30","#378ADD","#D4537E",
+  "#639922","#BA7517","#E24B4A","#5DCAA5","#F0997B",
+  "#85B7EB","#97C459","#ED93B1"
+];
+
+const canvas = document.getElementById("wheel");
+const ctx = canvas.getContext("2d");
+const n = professors.length;
+const arc = 2 * Math.PI / n;
+let angle = 0, spinning = false, winnerIdx = -1;
+let audioCtx = null;
+
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+function playTick() {
+  try {
+    const ac = getAudio();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.connect(g); g.connect(ac.destination);
+    const freqs = [880, 1046, 1318, 1567, 880, 1760];
+    o.frequency.value = freqs[Math.floor(Math.random() * freqs.length)];
+    o.type = "sine";
+    g.gain.setValueAtTime(.18, ac.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, ac.currentTime + .07);
+    o.start(ac.currentTime); o.stop(ac.currentTime + .07);
+  } catch(e) {}
+}
+
+function playFanfare() {
+  try {
+    const ac = getAudio();
+    const notes = [523, 659, 784, 1047, 1319];
+    const delays = [0, .12, .22, .32, .44];
+    notes.forEach((freq, i) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.connect(g); g.connect(ac.destination);
+      o.type = "triangle"; o.frequency.value = freq;
+      const t = ac.currentTime + delays[i];
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(.3, t + .04);
+      g.gain.exponentialRampToValueAtTime(.001, t + .35);
+      o.start(t); o.stop(t + .36);
+    });
+    [523, 659, 784].forEach(freq => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.connect(g); g.connect(ac.destination);
+      o.type = "triangle"; o.frequency.value = freq;
+      const t = ac.currentTime + .6;
+      g.gain.setValueAtTime(.22, t);
+      g.gain.exponentialRampToValueAtTime(.001, t + .6);
+      o.start(t); o.stop(t + .65);
+    });
+  } catch(e) {}
+}
+
+function drawWheel(rot) {
+  ctx.clearRect(0, 0, 360, 400);
+  const cx = 180, cy = 210, r = 170;
+  for (let i = 0; i < n; i++) {
+    const start = rot + i * arc, end = start + arc;
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, start, end); ctx.closePath();
+    ctx.fillStyle = COLORS[i % COLORS.length]; ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(start + arc / 2);
+    ctx.textAlign = "right"; ctx.fillStyle = "#fff";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText(professors[i].name, r - 10, 5); ctx.restore();
+  }
+  ctx.beginPath(); ctx.arc(cx, cy, 18, 0, 2 * Math.PI);
+  ctx.fillStyle = "#fff"; ctx.fill();
+  ctx.strokeStyle = "#ccc"; ctx.lineWidth = 1.5; ctx.stroke();
+  /* 화살표 */
+  const ax = cx, ay = cy - r - 4;
+  ctx.beginPath();
+  ctx.moveTo(ax, ay + 28);
+  ctx.lineTo(ax - 14, ay);
+  ctx.lineTo(ax + 14, ay);
+  ctx.closePath();
+  ctx.fillStyle = "#e24b4a"; ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke();
+}
+
+function buildChips(winner = -1) {
+  const grid = document.getElementById("names-grid");
+  grid.innerHTML = "";
+  professors.forEach((p, i) => {
+    const d = document.createElement("div");
+    d.className = "name-chip" + (i === winner ? " winner" : "");
+    d.textContent = p.name; grid.appendChild(d);
+  });
+}
+
+function spawnStars() {
+  const emojis = ["⭐", "✨", "🌟", "💫", "🎊", "🎉"];
+  for (let i = 0; i < 20; i++) {
+    setTimeout(() => {
+      const s = document.createElement("div");
+      s.className = "star";
+      s.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+      s.style.left = Math.random() * 100 + "vw";
+      s.style.top = Math.random() * 60 + "vh";
+      s.style.animationDuration = (.8 + Math.random() * .8) + "s";
+      document.body.appendChild(s);
+      setTimeout(() => s.remove(), 1600);
+    }, i * 60);
+  }
+}
+
+function showPopup(p) {
+  document.getElementById("popup-name").textContent = p.name + " 교수님";
+  document.getElementById("overlay").classList.add("show");
+  playFanfare();
+  spawnStars();
+}
+
+document.getElementById("popup-close").addEventListener("click", () => {
+  document.getElementById("overlay").classList.remove("show");
+});
+document.getElementById("overlay").addEventListener("click", e => {
+  if (e.target === document.getElementById("overlay"))
+    document.getElementById("overlay").classList.remove("show");
+});
+
+drawWheel(0);
+buildChips();
+
+document.getElementById("spin-btn").addEventListener("click", () => {
+  if (spinning) return;
+  spinning = true;
+  document.getElementById("spin-btn").disabled = true;
+  buildChips();
+
+  const totalRot = (6 + Math.random() * 6) * 2 * Math.PI;
+  const dur = 4000;
+  const start = performance.now();
+  const startAngle = angle;
+  let lastTickAngle = angle;
+  let tickInterval = arc;
+
+  function ease(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function frame(now) {
+    const t = Math.min((now - start) / dur, 1);
+    const e = ease(t);
+    angle = startAngle + totalRot * e;
+    drawWheel(angle);
+
+    const speed = 1 - t;
+    const minInterval = arc * 0.15, maxInterval = arc * 1.2;
+    tickInterval = minInterval + (maxInterval - minInterval) * (1 - speed);
+    if (Math.abs(angle - lastTickAngle) >= tickInterval) {
+      lastTickAngle = angle;
+      if (speed > 0.04) playTick();
+    }
+
+    if (t < 1) { requestAnimationFrame(frame); }
+    else {
+      spinning = false;
+      const norm = ((-Math.PI / 2 - angle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      winnerIdx = Math.floor(norm / arc) % n;
+      buildChips(winnerIdx);
+      document.getElementById("spin-btn").disabled = false;
+      setTimeout(() => showPopup(professors[winnerIdx]), 300);
+    }
+  }
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
